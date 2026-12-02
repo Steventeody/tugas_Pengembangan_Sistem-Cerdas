@@ -1,6 +1,6 @@
 # PANDU (AI Token Lab)
 
-Aplikasi chatbot teks berbasis **Google Gemini** dan **GLM (Z.ai)** untuk **eksperimen penggunaan token**. Setiap percobaan mencatat token input, output, dan thinking, lalu hasilnya dipakai untuk membandingkan struktur prompt, teknik prompting, model, dan **penggunaan RAG** (jawaban dengan dan tanpa konteks dari basis pengetahuan).
+Aplikasi chatbot teks berbasis **Google Gemini**, **GLM (Z.ai)**, serta **GPT OSS** dan **Qwen** (lewat Groq) untuk **eksperimen penggunaan token**. Setiap percobaan mencatat token input, output, dan thinking, lalu hasilnya dipakai untuk membandingkan struktur prompt, teknik prompting, model, dan **penggunaan RAG** (jawaban dengan dan tanpa konteks dari basis pengetahuan, dokumen unggahan, dan pencarian web).
 
 > Tugas kelompok mata kuliah **Pengembangan Sistem Cerdas**.
 
@@ -26,7 +26,8 @@ Aplikasi chatbot teks berbasis **Google Gemini** dan **GLM (Z.ai)** untuk **eksp
 │   └── 1_Dashboard.py      # halaman dashboard
 ├── data/
 │   ├── wisata/             # basis pengetahuan RAG (file .md), ditulis dan diubah manual
-│   └── ...                 # file catatan yang dibuat otomatis oleh aplikasi
+│   ├── dokumen/            # teks dokumen unggahan per obrolan (otomatis, tidak ikut diupload)
+│   └── ...                 # file catatan lain yang dibuat otomatis oleh aplikasi
 ├── evaluasi_rag.py         # evaluasi kualitas pencarian RAG (Hit@k, MRR, dan lain-lain)
 ├── tes_rag.py              # tes unit untuk fungsi pencarian RAG
 ├── gambar/
@@ -45,12 +46,16 @@ File `.env` (berisi API key) ada di komputer masing-masing dan **tidak ikut diup
 ```mermaid
 flowchart LR
     U[Pengguna] -->|pertanyaan, PDF, gambar| A[Aplikasi Streamlit<br/>app.py]
-    A -->|cari potongan relevan| K[(Basis pengetahuan<br/>data/wisata + PDF unggahan)]
+    A -->|BM25 + embedding Jina<br/>digabung RRF| K[(Basis pengetahuan<br/>data/wisata + dokumen unggahan)]
     K -->|potongan konteks| A
-    A -->|prompt + konteks<br/>GEMINI_API_KEY| G[Gemini API]
-    A -->|prompt + konteks<br/>ZAI_API_KEY| Z[Z.ai API<br/>model GLM]
+    A -.->|opsional| W[Pencarian web<br/>Tavily, Google News,<br/>DuckDuckGo, Wikipedia]
+    W -.->|cuplikan| A
+    A -->|prompt + konteks| G[Gemini API]
+    A -->|prompt + konteks| Z[Z.ai API<br/>model GLM]
+    A -->|prompt + konteks| Q[Groq API<br/>GPT OSS dan Qwen]
     G -->|jawaban + jumlah token| A
     Z -->|jawaban + jumlah token| A
+    Q -->|jawaban + jumlah token| A
     A -->|menulis| D[(Folder data/)]
     D -->|dibaca| H[Dashboard<br/>pages/]
     H --> V[Grafik dan tabel token]
@@ -59,8 +64,9 @@ flowchart LR
 | Komponen | Fungsi |
 |---|---|
 | `app.py` | Aplikasi utama: mode **Chat** (riwayat obrolan, RAG, dokumen, gambar) dan mode **Eksperimen** (mengirim prompt, menampilkan jawaban dan token, menyimpan dan mengelola log) |
-| `pages/1_Dashboard.py` | Dashboard token, termasuk tab **RAG** (dibaca dari folder `data/`) |
+| `pages/1_Dashboard.py` | Dashboard token dengan tujuh tab, termasuk tab **Riwayat** dan **RAG** (dibaca dari folder `data/`) |
 | `data/wisata/` | Basis pengetahuan RAG: file `.md` berisi data wisata |
+| `data/dokumen/` | Teks dokumen unggahan, satu file JSON per obrolan (lokal saja, di `.gitignore`) |
 | `data/` | File catatan yang ditulis aplikasi (lihat bagian Format data) |
 | `evaluasi_rag.py`, `tes_rag.py` | Evaluasi dan tes untuk pencarian RAG |
 | `.env` | Menyimpan API key milik masing-masing anggota (tidak ikut diupload) |
@@ -70,22 +76,24 @@ flowchart LR
 
 **Dua mode di sidebar**
 
-- **Chat**: mengobrol dengan persona **PANDU**, pemandu wisata digital yang ramah. Obrolan tersimpan sebagai riwayat dan bisa dicari, diganti namanya, diunduh (Markdown), dibuka, atau dihapus lagi dari sidebar. Tersedia sakelar **Pakai RAG** untuk menjawab berdasarkan basis pengetahuan.
+- **Chat**: mengobrol dengan persona **PANDU**, pemandu wisata digital yang ramah. Obrolan tersimpan sebagai riwayat dan bisa dicari, diganti namanya, diunduh (Markdown), dibuka, atau dihapus lagi dari sidebar. Pertanyaan yang sudah terkirim bisa **diedit lalu dikirim ulang**. Tersedia sakelar **Pakai RAG** untuk menjawab berdasarkan basis pengetahuan dan dokumen, serta sakelar **Cari di web**.
 - **Eksperimen**: mengirim prompt apa adanya (tanpa persona tambahan) bersama **nomor kombinasi**, lalu mencatat token dan penilaian kualitas ke log.
 
 **Fitur lain**
 
-- Dua model yang bisa dipilih di sidebar (**Model**): `gemini-3.8-flash` (Gemini) dan `glm-4.7-flash` (Z.ai).
+- Empat pilihan model di sidebar (**Model**): `gemini-3.8-flash` (Gemini), `glm-4.7-flash` (Z.ai), **GPT OSS** dan **Qwen** (Groq). Di balik layar GPT OSS memakai `openai/gpt-oss-120b` dengan cadangan otomatis `openai/gpt-oss-20b` kalau jatah model besar habis; Qwen memakai `qwen/qwen3.8-27b`. Log selalu mencatat model yang benar-benar dipakai.
 - Pencatatan token input, output, thinking, dan total untuk setiap request.
-- **RAG data wisata**: potongan dari file di `data/wisata` ditempel ke prompt, lengkap dengan info jumlah potongan yang terkirim.
-- **Dokumen unggahan**: PDF atau teks bisa diunggah sebagai konteks tambahan (hanya di memori per obrolan). Ikut aktif saat sakelar RAG menyala. Tersedia **saran pertanyaan dari dokumen** (satu panggilan model yang tercatat di log).
+- **Hybrid RAG data wisata**: potongan dari file di `data/wisata` dicari dengan BM25 dan embedding, digabung dengan RRF, lalu ditempel ke prompt, lengkap dengan info jumlah potongan dan metode yang dipakai.
+- **Dokumen unggahan**: PDF, TXT, atau MD bisa diunggah kapan saja, termasuk di tengah obrolan. Teksnya disimpan per obrolan di `data/dokumen/`, jadi tidak perlu diunggah ulang saat obrolan dibuka lagi. Ikut aktif saat sakelar RAG menyala. Tersedia **saran pertanyaan dari dokumen** (satu panggilan model yang tercatat di log).
+- **Pencarian web** (sakelar **Cari di web**): mengambil cuplikan dari internet untuk pertanyaan terkini, maksimal 4 hasil. Sumber diurutkan: Tavily (kalau `TAVILY_API_KEY` ada), lalu Google News, DuckDuckGo, dan Wikipedia Indonesia sebagai cadangan gratis. Domain yang tidak berguna disaring, dan isi hasil web dibungkus tag acak sebagai data, bukan perintah. URL sumber dicatat di log.
 - **Input gambar** (khusus model Gemini): PNG, JPEG, atau WEBP, maksimal 3 gambar dan 4 MB per gambar. Model GLM yang dipakai hanya menerima teks.
 - Pemantauan batas request (RPD, RPM) dan token masuk per menit (TPM), dengan peringatan kalau hampir atau sudah melewati batas.
 - **Hitungan jatah request dipisah per API key**: ganti API key berarti hitungan RPD/RPM/TPM mulai dari 0 lagi untuk key itu.
 - Request yang gagal karena server sibuk (misalnya kode 5xx atau 1305/1302 pada Z.ai) dicoba ulang otomatis beberapa kali.
 - **Log bisa dikelola langsung dari aplikasi** (mode Eksperimen, bagian **Lihat log**): difilter menurut **Sumber** (chat biasa, dokumen, gambar, eksperimen), **RAG** (tanpa atau dengan RAG), dan **Model**; baris terpilih bisa dihapus, atau seluruh log dihapus dengan kotak konfirmasi. Sebelum menghapus, log lama disalin ke `data/log.csv.bak` (hanya satu versi terakhir). Filter hanya mengubah tampilan, bukan isi `log.csv`. `data/pemakaian.csv` (catatan kuota) tidak ikut terhapus.
 - Log juga bisa diunduh dalam bentuk CSV.
-- **Beberapa API key GLM**: kalau kuota key Z.ai yang aktif habis, aplikasi pindah otomatis ke key berikutnya (lihat bagian Cara menjalankan).
+- **Beberapa API key GLM dan Groq**: kalau kuota key yang aktif habis, aplikasi pindah otomatis ke key berikutnya (lihat bagian Cara menjalankan).
+- **Pesan galat yang jelas**: misalnya Groq 403 "Access denied. Please check your network settings" ditampilkan sebagai masalah jaringan atau IP (bukan key salah), dan Groq 413 (permintaan terlalu besar) memangkas riwayat obrolan otomatis.
 - Nama pengguna **tidak disimpan** di log maupun di dashboard (kolom `anggota` dibiarkan kosong).
 
 ## Cara kerja (mode Eksperimen)
@@ -106,31 +114,41 @@ flowchart LR
 Pertanyaan pengguna
       │
       ▼
- [Pengambilan]  cari_konteks()  ── BM25 di atas potongan data/wisata/*.md
-      │            + (opsional) potongan dokumen unggahan pengguna
-      ▼
- [Penyusunan]   susun_prompt_rag()  ── konteks + pertanyaan ditempel ke prompt
+ [Pengambilan]  BM25 (kata kunci)  ┐
+                                    ├─ digabung dengan RRF ── potongan data/wisata/*.md
+                embedding (makna)  ┘   dan/atau potongan dokumen unggahan
       │
       ▼
- [Pembangkitan] model LLM (Gemini / GLM) menjawab berdasarkan konteks
+ [Penyusunan]   konteks + pertanyaan ditempel ke prompt
       │
       ▼
- Jawaban + info jumlah potongan → dicatat di log
+ [Pembangkitan] model LLM (Gemini / GLM / GPT OSS / Qwen) menjawab berdasarkan konteks
+      │
+      ▼
+ Jawaban + info jumlah potongan dan metode → dicatat di log
 ```
 
-- **Basis pengetahuan**: file `.md` atau `.txt` di `data/wisata` (kota yang tercakup: Yogyakarta, Bali, Bandung, Malang, Kediri, ditambah info praktis, kuliner, dan info umum). Tidak ada database. Menambah pengetahuan cukup menambah atau mengubah file.
+- **Basis pengetahuan**: file `.md` atau `.txt` di `data/wisata` (kota yang tercakup: Yogyakarta, Bali, Bandung, Malang dan Batu, Kediri, ditambah info praktis, kuliner, dan info umum). Tidak ada database. Menambah pengetahuan cukup menambah atau mengubah file.
 - **Potongan (chunk)**: tiap judul `## ...` menjadi satu potongan. Baris `Kata kunci:` ikut diindeks untuk pencarian tetapi tidak dikirim ke model.
-- **Pengindeks**: BM25 murni Python (k1 = 1,5; b = 0,75), tanpa dependensi tambahan. Indeks dibangun ulang otomatis saat file di `data/wisata` berubah.
-- **Metode pencarian**: BM25 (dipakai di aplikasi). Pencarian semantik dengan embedding Gemini (`gemini-embedding-001`) tersedia di kode (`RAG_METODE_TETAP`), dengan cadangan otomatis ke BM25 kalau embedding gagal. Ambang semantik belum dikalibrasi (jalankan `python evaluasi_rag.py --semantik`).
+- **Pencarian hybrid** (metode bawaan, `RAG_METODE_TETAP = METODE_HIBRID`): dua pencarian dijalankan bersamaan lalu digabung dengan **Reciprocal Rank Fusion** (skor 1 / (60 + peringkat) dari tiap daftar, dijumlahkan). Potongan yang muncul di kedua daftar naik peringkatnya. Paling banyak 3 potongan data wisata (dan satu potongan info umum) dikirim ke model.
+  - **BM25**: murni Python (k1 = 1,5; b = 0,75), tanpa dependensi tambahan. Indeks dibangun ulang otomatis saat file di `data/wisata` berubah.
+  - **Embedding**: **Jina AI** `jina-embeddings-v3` lewat HTTP (butuh `JINA_API_KEY`), dengan **cadangan Gemini** `gemini-embedding-001`. Vektor potongan dan pertanyaan selalu berasal dari penyedia yang sama, dan cache vektor ditandai per penyedia.
+  - **Cadangan bertingkat**: Jina, lalu Gemini, lalu BM25 saja. Penyedia yang gagal atau lebih dari beberapa detik dijeda 5 menit supaya pertanyaan berikutnya tidak ikut menunggu. Peringatan tampil di sidebar.
+  - **Label metode** di bawah jawaban dan di kolom `rag_metode` log: `hybrid: bm25 + semantik (jina)`, `hybrid: bm25 + semantik (gemini)`, `bm25`, atau `bm25 (cadangan)` (embedding gagal, jadi bukan hybrid). Untuk dokumen unggahan labelnya `hybrid (jina)` dan seterusnya.
+  - Untuk data yang sebanding dengan eksperimen lama (BM25 saja), ubah `RAG_METODE_TETAP` ke `METODE_BM25` di `app.py`.
 - **Pengaman pencarian**:
-  - `RAG_SKOR_MIN = 1.0`: skor tertinggi di bawah ini berarti tidak ada konteks yang ditempel.
+  - `RAG_SKOR_MIN = 1.0`: skor BM25 tertinggi di bawah ini berarti tidak ada konteks yang ditempel.
   - `RAG_REL = 0.45`: potongan lain harus mencapai 45% dari skor tertinggi.
   - Jika pertanyaan menyebut tempat tertentu, hanya potongan tentang tempat itu yang dipakai. Kota yang tidak ada di data (misalnya Tokyo) tidak mendapat konteks kota lain.
   - Pertanyaan umum soal satu kota ("wisata paling populer di Kediri") memakai potongan tempat wisata kota itu menurut urutan di file, tanpa potongan kuliner dan akses. Karena itu urutkan bagian di file `wisata_*.md` dari yang paling utama.
   - Pertanyaan tanpa nama tempat harus cocok dengan minimal dua kata di satu potongan (`RAG_COVER_MIN`), supaya pertanyaan umum yang kebetulan memuat satu kata data wisata tidak ikut menarik konteks.
+  - Potongan yang hanya cocok secara makna harus melewati ambang kemiripan (`RAG_SEM_MIN = 0,60`; dokumen `RAG_DOK_SEM_MIN = 0,70`). Ambang ini belum dikalibrasi.
   - Data wisata tidak berisi harga tiket dan jam buka kecuali yang terverifikasi di `info_umum.md`.
-- **Dokumen unggahan**: PDF atau teks, hanya di memori per obrolan (maksimal 5 MB, 3 dokumen, 80 halaman PDF). Isinya dibungkus tag acak dan model diperintahkan memperlakukannya sebagai data, bukan instruksi (mitigasi prompt injection). Pertanyaan yang jelas merujuk ke dokumen ("ringkas dokumen ini") mendapat lebih banyak potongan, dan kalau tidak ada yang cocok, bagian awal dokumen dipakai sebagai cadangan.
-- **Sakelar RAG** mengatur data wisata dan dokumen sekaligus: mati berarti tidak ada konteks tambahan sama sekali, hidup berarti dokumen (kalau ada) dan data wisata ikut dicari.
+- **Dokumen unggahan**: PDF, TXT, atau MD (maksimal 5 MB, 3 dokumen, 80 halaman PDF per dokumen), disimpan per obrolan di `data/dokumen/<id_obrolan>.json`. Isinya dibungkus tag acak dan model diperintahkan memperlakukannya sebagai data, bukan instruksi (mitigasi prompt injection).
+  - Kalau total dokumen pendek (sampai sekitar 6.000 kata), **seluruh isinya** dikirim di tiap pertanyaan (tertulis "seluruh isi" di bawah jawaban).
+  - Kalau lebih panjang, dokumen dipecah dan dicari dengan **hybrid yang sama** (maksimal 5 potongan; tertulis "Dokumen: N potongan (hybrid (jina))"). Pertanyaan yang jelas merujuk ke dokumen ("ringkas dokumen ini") mendapat lebih banyak potongan, dan kalau tidak ada yang cocok, bagian awal dokumen dipakai sebagai cadangan.
+  - Kalau pertanyaan menyangkut isi dokumen dan RAG menyala, nama tempat dari dokumen dipakai untuk mencari info pelengkap di data wisata (BM25, maksimal 5 potongan). Jawabannya dibagi dua: isi dokumen, lalu "Info tambahan dari basis pengetahuan".
+- **Sakelar RAG** mengatur data wisata dan dokumen sekaligus: mati berarti tidak ada konteks tambahan dari keduanya, hidup berarti dokumen (kalau ada) dan data wisata ikut dicari. Pencarian web punya sakelar sendiri.
 
 ### Cara LLM terhubung dengan basis pengetahuan internal
 
@@ -139,7 +157,9 @@ Model tidak dilatih ulang dan tidak punya koneksi ke database. Hubungannya hanya
 1. Sistem mencari potongan yang paling relevan dengan pertanyaan.
 2. Potongan itu ditempel ke prompt dengan label `KONTEKS:` di depan `PERTANYAAN:`.
 3. Instruksi di prompt meminta model memakai konteks hanya jika sesuai dengan tempat dan topik yang ditanyakan. Jika konteks tidak memuat jawabannya, model diminta mengatakan bahwa datanya tidak ada di basis pengetahuan, lalu menjawab seperlunya dengan pengetahuan umum.
-4. Jumlah potongan yang dipakai tampil di bawah jawaban dan dicatat di log (`rag`, `rag_sumber`, `dokumen`, `dokumen_sumber`).
+4. Jumlah potongan dan metode yang dipakai tampil di bawah jawaban dan dicatat di log (`rag`, `rag_sumber`, `rag_metode`, `dokumen`, `dokumen_sumber`).
+
+Persona PANDU juga memuat aturan anti-mengarang: kalau tidak ada sumber untuk nama orang, jabatan, harga, atau jam buka, model diminta mengakui tidak punya datanya, bukan menebak.
 
 Keuntungannya, pengetahuan mudah diperbarui dan jawabannya bisa ditelusuri ke sumber. Batasannya, jawaban hanya sebaik potongan yang terambil, dan model tetap bisa keliru memakai konteks. Jawaban RAG berlandaskan isi file, tetapi tidak dijamin sama persis dengan isi file.
 
@@ -151,7 +171,7 @@ Jalankan dari folder utama:
 python evaluasi_rag.py              # ringkasan di terminal
 python evaluasi_rag.py --csv        # simpan hasil per pertanyaan
 python evaluasi_rag.py --lembar     # lembar penilaian manual
-python evaluasi_rag.py --semantik   # bandingkan BM25 dan semantik (butuh GEMINI_API_KEY)
+python evaluasi_rag.py --semantik   # bandingkan BM25 dan semantik (butuh GEMINI_API_KEY; belum menguji hybrid)
 python -m unittest tes_rag -v       # tes unit pencarian (memakai korpus buatan)
 ```
 
@@ -167,11 +187,11 @@ Evaluasi memakai 61 pertanyaan uji (39 punya jawaban di data, 22 di luar data). 
 | Penolakan benar | pertanyaan di luar data yang tidak mendapat konteks |
 | Kata/pertanyaan | perkiraan beban token input dari RAG |
 
-Hasil terakhir (BM25, k = 3): Hit@1 0,95; Hit@k 1,00; Recall@k 1,00; Presisi@k 0,80; MRR 0,96; Cakupan 1,00; Penolakan benar 0,82.
+Hasil terakhir (BM25 saja, k = 3; **hybrid belum dievaluasi dengan skrip ini**): Hit@1 0,95; Hit@k 1,00; Recall@k 1,00; Presisi@k 0,80; MRR 0,96; Cakupan 1,00; Penolakan benar 0,82.
 
 Empat pertanyaan umum masih menarik potongan yang tidak perlu (cara membuat nasi goreng, terjemahan ke bahasa Inggris, cara membuat kopi, sejarah kemerdekaan Indonesia). Pencarian berbasis kata tidak bisa membedakannya dari pertanyaan wisata. Model diminta mengabaikan konteks yang tidak sesuai, tetapi token inputnya tetap terpakai.
 
-**Catatan jujur**: pertanyaan uji ditulis pengembang setelah membaca data, jumlahnya kecil, dan sebagian ditambahkan untuk menguji perbaikan tertentu. Angka ini menunjukkan pencarian berjalan sesuai desain, bukan akurasi umum. Kualitas **jawaban** (kesetiaan pada konteks, tidak mengarang) tidak diukur otomatis; gunakan `--lembar` untuk penilaian manual.
+**Catatan jujur**: angka di atas diukur pada BM25 sebelum hybrid dipasang. Pertanyaan uji ditulis pengembang setelah membaca data, jumlahnya kecil, dan sebagian ditambahkan untuk menguji perbaikan tertentu. Angka ini menunjukkan pencarian berjalan sesuai desain, bukan akurasi umum. Kualitas **jawaban** (kesetiaan pada konteks, tidak mengarang) tidak diukur otomatis; gunakan `--lembar` untuk penilaian manual.
 
 ### Set uji RAG (dengan dan tanpa RAG)
 
@@ -194,15 +214,15 @@ Untuk perbandingan dengan dan tanpa RAG yang baru, gunakan mode **Chat** dengan 
 | Library | Versi | Fungsi |
 |---|---|---|
 | `streamlit` | 1.65.0 | Tampilan web aplikasi dan dashboard |
-| `google-genai` | 2.29.0 | Menghubungi Gemini API (juga embedding) |
-| `requests` | sesuai `requirements.txt` | Menghubungi API Z.ai untuk model GLM |
+| `google-genai` | 2.29.0 | Menghubungi Gemini API (juga embedding cadangan) |
+| `requests` | sesuai `requirements.txt` | Menghubungi API Z.ai (GLM), Groq (GPT OSS, Qwen), Jina (embedding), dan sumber pencarian web |
 | `pandas` | 3.0.6 | Membaca dan menulis log CSV serta mengolah data |
 | `plotly` | 7.1.0 | Grafik pada dashboard |
 | `python-dotenv` | 1.2.4 | Membaca API key dari file `.env` |
 | `pypdf` | sesuai `requirements.txt` | Membaca teks dari PDF yang diunggah |
 | `tzdata` | 2026.5 | Data zona waktu (hari Google mengikuti waktu Pasifik), dibutuhkan di Windows |
 
-Library lain yang terlihat di `pip list` (misalnya `numpy`, `httpx`, `pydantic`) terpasang otomatis sebagai pendukung library di atas, sehingga tidak perlu ditulis satu per satu. BM25 ditulis sendiri dengan Python biasa, jadi RAG tidak menambah library berat.
+Library lain yang terlihat di `pip list` (misalnya `numpy`, `httpx`, `pydantic`) terpasang otomatis sebagai pendukung library di atas, sehingga tidak perlu ditulis satu per satu. BM25 dan penggabungan RRF ditulis sendiri dengan Python biasa, dan embedding Jina dipanggil lewat `requests`, jadi RAG tidak menambah library berat.
 
 ## Cara menjalankan
 
@@ -211,7 +231,7 @@ Prasyarat:
 - **Python 3.11 atau lebih baru** (centang *Add Python to PATH* saat instalasi di Windows).
 - **Git** untuk mengunduh proyek.
 - API key Gemini milik sendiri dari <https://aistudio.google.com/apikey>.
-- (Opsional) API key Z.ai kalau ingin memakai model GLM.
+- (Opsional) API key Z.ai kalau ingin memakai model GLM, API key Groq untuk GPT OSS dan Qwen, API key Jina untuk embedding hybrid RAG, dan API key Tavily untuk pencarian web yang lebih baik.
 
 **1. Unduh proyek**
 
@@ -233,11 +253,14 @@ Buat file baru bernama `.env` di folder yang sama dengan `app.py`, lalu isi deng
 ```
 GEMINI_API_KEY=isi_key_gemini_kamu_di_sini
 ZAI_API_KEY=isi_key_zai_kamu_di_sini
+GROQ_API_KEY=isi_key_groq_kamu_di_sini
+JINA_API_KEY=isi_key_jina_kamu_di_sini
+TAVILY_API_KEY=isi_key_tavily_kamu_di_sini
 ```
 
-`ZAI_API_KEY` hanya perlu diisi kalau kamu memilih model GLM. Setelah mengubah `.env`, jalankan ulang Streamlit.
+Hanya `GEMINI_API_KEY` yang diperlukan untuk memulai. Yang lain opsional: `ZAI_API_KEY` untuk model GLM, `GROQ_API_KEY` untuk GPT OSS dan Qwen, `JINA_API_KEY` untuk embedding utama hybrid RAG (tanpa Jina, aplikasi memakai embedding Gemini, dan tanpa keduanya memakai BM25 saja), dan `TAVILY_API_KEY` untuk pencarian web (tanpa Tavily, pencarian web memakai Google News, DuckDuckGo, dan Wikipedia). Setelah mengubah `.env`, jalankan ulang Streamlit.
 
-Kalau punya lebih dari satu key Z.ai, tambahkan sebagai `ZAI_API_KEY_2`, `ZAI_API_KEY_3`, dan seterusnya (atau pisahkan dengan koma di `ZAI_API_KEY`). Saat kuota key yang aktif habis, aplikasi pindah sendiri ke key berikutnya dan menampilkan pemberitahuan kecil. Pindah key hanya maju (1, 2, 3) dan bertahan sampai Streamlit dijalankan ulang; setelah kuota harian reset, jalankan ulang Streamlit supaya mulai dari key pertama lagi. Pastikan key Gemini ada di `GEMINI_API_KEY` dan key Z.ai di `ZAI_API_KEY`; keduanya tidak bisa tertukar.
+Kalau punya lebih dari satu key Z.ai atau Groq, tambahkan sebagai `ZAI_API_KEY_2`, `ZAI_API_KEY_3`, dan seterusnya, atau `GROQ_API_KEY_2` dan seterusnya (atau pisahkan dengan koma di `ZAI_API_KEY` atau `GROQ_API_KEY`). Saat kuota key yang aktif habis, aplikasi pindah sendiri ke key berikutnya dan menampilkan pemberitahuan kecil. Pindah key hanya maju (1, 2, 3) dan bertahan sampai Streamlit dijalankan ulang; setelah kuota harian reset, jalankan ulang Streamlit supaya mulai dari key pertama lagi. Pastikan key Gemini ada di `GEMINI_API_KEY` dan key Z.ai di `ZAI_API_KEY`; keduanya tidak bisa tertukar.
 
 **4. Jalankan aplikasi**
 
@@ -259,6 +282,9 @@ Aplikasi terbuka di browser (biasanya <http://localhost:8501>). Halaman **Dashbo
 | Error 429 / jatah habis | Batas request (RPD/RPM) tercapai. Tunggu 1 menit, atau coba lagi besok kalau batas hariannya yang habis. |
 | GLM kadang gagal dengan kode 1305 atau 1302 | 1305: server Z.ai sedang kelebihan beban. 1302: terlalu banyak request diproses **bersamaan** (batas konkurensi model), bukan kuota harian, sehingga pindah key tidak membantu. Aplikasi mencoba ulang otomatis; kalau tetap gagal, tunggu sekitar 1 menit tanpa mengklik apa pun, lalu kirim lagi. |
 | `Failed to resolve 'api.z.ai'` (`getaddrinfo failed`) | Komputer tidak bisa menemukan alamat server (internet putus atau DNS bermasalah), bukan soal API key. Cek koneksi, coba jaringan lain, atau ganti DNS. |
+| Groq: 403 "Access denied. Please check your network settings" | Jaringan atau IP-mu diblokir Groq, bukan key salah (key salah memberi 401). Coba jaringan lain atau matikan VPN, lalu ulangi. |
+| Groq: 413 permintaan terlalu besar | Batas token per permintaan di tier gratis (GPT OSS 120b sekitar 8.000 TPM). Aplikasi memangkas riwayat otomatis; kalau masih terjadi, mulai obrolan baru atau pakai model lain. |
+| Footer menulis `bm25 (cadangan)` | Embedding Jina dan Gemini sama-sama gagal atau lambat, jadi pencarian hanya BM25. Cek `JINA_API_KEY` dan alasan yang tampil di sidebar. |
 | Nama model ditolak | Nama model di aplikasi tidak lagi tersedia di penyedia. Cek nama model terbaru di dokumentasi Gemini atau Z.ai. |
 | PDF tidak terbaca atau kosong | PDF hasil pindai (gambar) tidak punya teks yang bisa dibaca. Pastikan `pypdf` terpasang dan PDF berisi teks. |
 | RAG menyala tetapi tidak ada konteks | Pertanyaan tidak cocok dengan data di `data/wisata`. Ini perilaku yang disengaja agar token tidak terbuang. |
@@ -284,8 +310,9 @@ File berikut ditulis otomatis oleh aplikasi di folder `data/`. API key tidak per
 | `chat_id` | Pengenal obrolan untuk baris chat |
 | `rag`, `rag_sumber` | Apakah RAG menyala, dan judul potongan data wisata yang terkirim |
 | `dokumen`, `dokumen_sumber` | Apakah potongan dokumen unggahan terkirim, dan potongan mana |
-| `rag_metode` | Metode pencarian yang dipakai: `bm25`, `semantik`, atau `bm25 (cadangan)` |
+| `rag_metode` | Metode pencarian yang dipakai: `bm25`, `semantik (jina)`, `hybrid: bm25 + semantik (jina)`, `hybrid: bm25 + semantik (gemini)`, atau `bm25 (cadangan)`. Baris lama hanya berisi `bm25` atau `semantik` |
 | `gambar` | `ya` kalau pertanyaan menyertakan gambar |
+| `web`, `web_sumber` | Apakah cuplikan pencarian web terkirim, dan URL sumbernya (kolom ini ditambahkan di akhir, urutan kolom lama tidak berubah) |
 
 **`data/pemakaian.csv`** mencatat token semua request yang berhasil, disimpan atau tidak (kolom: `waktu`, `model`, `anggota` (kosong), `kunci`, `input_tokens`, `output_tokens`, `thinking_tokens`, `total_tokens`). Kolom `kunci` berisi kode pendek hasil hash dari API key, bukan key aslinya.
 
@@ -295,14 +322,16 @@ File berikut ditulis otomatis oleh aplikasi di folder `data/`. API key tidak per
 
 **`data/pengaturan.json`** menyimpan batas request (RPD, RPM, TPM) untuk tiap penyedia serta penyesuaian jatah per API key.
 
-**`data/riwayat_chat.json`** menyimpan riwayat obrolan mode Chat. File ini hanya ada di komputer masing-masing dan **tidak ikut diupload** ke GitHub karena berisi isi percakapan. Dokumen dan gambar yang diunggah tidak disimpan ke disk atau riwayat.
+**`data/riwayat_chat.json`** menyimpan riwayat obrolan mode Chat. File ini hanya ada di komputer masing-masing dan **tidak ikut diupload** ke GitHub karena berisi isi percakapan. Gambar yang diunggah tidak disimpan ke disk atau riwayat.
+
+**`data/dokumen/<id_obrolan>.json`** menyimpan teks dokumen yang diunggah pada obrolan itu (satu file per obrolan, dihapus bersama obrolannya). Folder ini hanya ada di komputer masing-masing dan **tidak ikut diupload** (`.gitignore`) karena bisa berisi dokumen pribadi.
 
 **`data/wisata/*.md`** adalah basis pengetahuan RAG (ikut diupload).
 
 ## Topik dan persona chatbot
 
 - **Topik:** wisata. Data RAG mencakup Yogyakarta, Bali, Bandung, Malang, dan Kediri. Pertanyaan di luar topik tetap dijawab dari pengetahuan model dengan gaya yang sama.
-- **Persona:** **PANDU**, pemandu wisata digital yang ramah, hangat, dan santai, yang menyapa pengguna dengan "Sobat Pandu". Pada mode Chat, persona ini dipasang tetap sebagai instruksi sistem (sekitar 500 token per pertanyaan).
+- **Persona:** **PANDU**, pemandu wisata digital yang ramah, hangat, dan santai, yang menyapa pengguna dengan "Sobat Pandu". Pada mode Chat, persona ini dipasang tetap sebagai instruksi sistem (sekitar 500 token per pertanyaan), termasuk aturan untuk tidak mengarang fakta yang tidak ada sumbernya.
 - Pada mode Eksperimen, persona (kalau ada) ditulis langsung di dalam teks prompt, pada kombinasi yang memuat elemen *Persona/role* (nomor 3, 3.2, 4, 4.2, 5, 5.2, 6, 6.2, 9.2, 13.2, 14, 14.2). Kombinasi lain tidak memakai persona.
 - Aplikasi mencatat persona di kolom `persona` pada log: kalimat pertama prompt yang diawali "Kamu adalah ..." atau "Tanpa persona".
 
@@ -384,13 +413,14 @@ Diuji di mode **Chat** (dengan persona PANDU) pada model **glm-4.7-flash**, 27 O
 
 ## Dashboard
 
-Halaman **Dashboard PANDU** membaca `data/log.csv`. Filter di sidebar: **Jenis**, **Sumber** (chat biasa, dokumen, gambar, eksperimen), **RAG** (tanpa atau dengan RAG), **Penyedia**, dan **Model**, berlaku untuk semua tab. Jenis `uji_tanpa_rag` dan `uji_rag` tidak ditawarkan di filter; datanya hanya dipakai bagian Set uji RAG di tab RAG. Nama anggota tidak ditampilkan. Isinya terbagi dalam enam tab:
+Halaman **Dashboard PANDU** membaca `data/log.csv`. Filter di sidebar: **Jenis**, **Sumber** (chat biasa, dokumen, gambar, eksperimen), **RAG** (tanpa atau dengan RAG), **Penyedia**, **Model**, dan **Periode** (satu hari terakhir sampai satu tahun, atau semua waktu), berlaku untuk semua tab. Jenis `uji_tanpa_rag` dan `uji_rag` tidak ditawarkan di filter; datanya hanya dipakai bagian Set uji RAG di tab RAG. Nama anggota tidak ditampilkan. Isinya terbagi dalam tujuh tab:
 
 - **Ringkasan**: jumlah percobaan, total dan rata-rata token, rasio output+thinking terhadap input, token per hari, proporsi token input/output/thinking, dan total token yang menumpuk.
-- **Per model**: perbandingan rata-rata dan total token antar model (Gemini dan GLM).
+- **Per model**: perbandingan rata-rata dan total token antar model (Gemini, GLM, GPT OSS, dan Qwen).
 - **Per kombinasi**: rata-rata token untuk tiap nomor kombinasi.
 - **Analisis**: hubungan token input dengan jumlah elemen struktur prompt, token output dan thinking dengan jumlah teknik prompting, serta sebaran token input terhadap output + thinking.
 - **Data**: tabel log lengkap, detail satu percobaan, dan tombol unduh CSV.
+- **Riwayat**: pemakaian dari waktu ke waktu per hari, minggu, bulan, atau tahun, diwarnai per penyedia, berikut rincian per model. Sumbernya `data/pemakaian.csv`, jadi mencakup semua request yang berhasil, termasuk yang tidak disimpan ke log.
 - **RAG**: hasil **Set uji RAG** (muncul bila datanya ada; pertanyaan yang sama, tanpa dan dengan RAG, berikut selisih dan rasio tokennya, dengan unduhan CSV), perbandingan obrolan dengan dan tanpa konteks RAG, pasangan eksperimen `eksperimen` dan `eksperimen_rag`, potongan yang paling sering terambil, pemakaian dokumen unggahan, dan tabel semua baris yang memakai RAG.
 
 Angka batas RPD, RPM, dan TPM bawaan (dipakai untuk peringatan di aplikasi) hanyalah perkiraan. Cocokkan dengan halaman batas kecepatan di AI Studio (Gemini) atau dashboard Z.ai (GLM).
@@ -402,8 +432,11 @@ Angka batas RPD, RPM, dan TPM bawaan (dipakai untuk peringatan di aplikasi) hany
 - Jatah request harian dibatasi (versi gratis), sehingga eksperimen dijalankan bertahap.
 - Penyedia tidak menyediakan cara mengambil sisa kuota lewat API key, sehingga jatah request dihitung dari request yang dikirim lewat aplikasi ini. Pemakaian di luar aplikasi tidak ikut terhitung.
 - Model GLM dipanggil tanpa streaming, dan jumlah token thinking bergantung pada data yang dikembalikan Z.ai, sehingga bisa berbeda cara hitungnya dengan Gemini.
-- Pencarian RAG berbasis kata (BM25): pertanyaan terlalu umum sulit dicari (terutama di dokumen unggahan, misalnya "apa saja wisata di artikel ini"), dan beberapa pertanyaan di luar topik masih menarik potongan yang tidak perlu. Pencarian semantik tersedia di kode tetapi ambangnya belum dikalibrasi.
+- Pencarian hybrid bergantung pada embedding dari luar (Jina atau Gemini): kalau gagal atau lambat, pencarian jatuh ke BM25. Ambang kemiripan semantik diatur manual dan belum dikalibrasi, dan hybrid belum dievaluasi dengan set uji. Panggilan embedding tidak ikut terhitung di token log. Beberapa pertanyaan di luar topik masih bisa menarik potongan yang tidak perlu.
+- Pencarian web hanya mengambil cuplikan singkat dan bisa meleset atau tidak menemukan hal yang sempit (misalnya nama pejabat tertentu); isinya tidak diverifikasi.
+- Batas pemakaian Groq memakai angka bawaan yang sama dengan Gemini, bukan batas resmi Groq.
 - Evaluasi RAG memakai pertanyaan buatan sendiri dengan jumlah kecil, sehingga angkanya bukan akurasi umum.
 - Isi jawaban RAG hanya sebaik data di `data/wisata`; data yang salah atau kurang membuat jawaban ikut salah atau kurang.
 - Dokumen yang diunggah hanya dibaca teksnya (PDF hasil pindai tanpa teks tidak terbaca), dan gambar hanya didukung oleh model Gemini.
+- Hasil eksperimen dan perbandingan RAG di bagian Hasil diukur sebelum hybrid dan sebelum model Groq dipakai, jadi hanya berlaku untuk BM25 dan model yang tercatat di sana.
 - Hasil berlaku untuk model dan tanggal yang dicatat.
