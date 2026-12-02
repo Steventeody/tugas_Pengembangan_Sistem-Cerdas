@@ -1,5 +1,5 @@
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
 import plotly.express as px
@@ -7,6 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 LOG_FILE = "data/log.csv"                      # file yang sama dengan yang ditulis app.py
+USAGE_FILE = "data/pemakaian.csv"              # catatan token semua request yang berhasil (disimpan ke log atau tidak), dipakai tab Riwayat
 C_IN, C_OUT, C_THINK = "#6D8FD0", "#D98C5F", "#9C8CBF"       # palet lembut yang serasi dengan tema krem PANDU
 WARNA = {"Input": C_IN, "Output": C_OUT, "Thinking": C_THINK}
 
@@ -21,9 +22,27 @@ def baca_waktu(teks):
     return None
 
 
+def nama_pendek(nama_model):
+    """Nama model untuk ditampilkan: model Groq disingkat jadi GPT OSS atau Qwen (tanpa nomor versi), sama dengan di aplikasi."""
+    m = str(nama_model).lower()
+    if "gpt-oss" in m:
+        return "GPT OSS"
+    if "qwen" in m:
+        return "Qwen"
+    return str(nama_model)
+
+
 def penyedia_dari_model(nama_model):
     m = str(nama_model).lower()
+    if "gpt-oss" in m or "gpt oss" in m:
+        return "GPT OSS"                           # gpt-oss-120b dan gpt-oss-20b digabung jadi satu penyedia
+    if "qwen" in m:
+        return "Qwen"
     return "Z.ai (GLM)" if "glm" in m else "Gemini" if "gemini" in m else "Lainnya"
+
+
+PERIODE = {"Semua waktu": None, "1 hari terakhir": timedelta(days=1), "1 minggu terakhir": timedelta(days=7),
+           "1 bulan terakhir": timedelta(days=30), "1 tahun terakhir": timedelta(days=365)}
 
 
 def rapikan(fig, judul, tinggi=340):
@@ -200,7 +219,7 @@ for kolom, default in [("anggota", "(tanpa nama)"), ("jenis", "eksperimen")]:
     df[kolom] = df[kolom].fillna(default)
 if "model" not in df.columns:                    # log lama belum mencatat nama model
     df["model"] = "(tidak tercatat)"
-df["model"] = df["model"].fillna("(tidak tercatat)")
+df["model"] = df["model"].fillna("(tidak tercatat)").map(nama_pendek)       # GPT OSS besar dan kecil tampil sebagai satu nama
 df["penyedia"] = df["model"].map(penyedia_dari_model)
 for kolom in ["input_tokens", "output_tokens", "thinking_tokens", "total_tokens"]:
     df[kolom] = pd.to_numeric(df[kolom], errors="coerce").fillna(0)
@@ -224,6 +243,7 @@ df["sumber_dok"] = [[s for s in a if s.startswith("[dok]")] + pecah_sumber(b) fo
 df["pakai_rag"] = df["sumber_wisata"].map(len) > 0
 df["pakai_dok"] = df["sumber_dok"].map(len) > 0
 
+df["_dt"] = df["waktu"].map(baca_waktu)           # waktu sebagai tanggal, dipakai filter Periode
 df["percobaan_ke"] = range(1, len(df) + 1)
 df["total_kumulatif"] = df.groupby("anggota")["total_tokens"].cumsum()   # dihitung sebelum difilter
 
@@ -245,20 +265,23 @@ for _n in pilih_sumber:
     _ok_sumber |= _kategori[_n]
 _ok_rag = (_ya("rag") & ("Dengan RAG" in pilih_rag)) | (~_ya("rag") & ("Tanpa RAG" in pilih_rag))
 semua_penyedia = sorted(df["penyedia"].unique())
-pilih_penyedia = st.sidebar.multiselect("Penyedia", semua_penyedia,       # awalnya hanya GLM; tambahkan Gemini untuk membandingkan
-                                        default=[p for p in semua_penyedia if p == "Z.ai (GLM)"] or semua_penyedia)
+pilih_penyedia = st.sidebar.multiselect("Penyedia", semua_penyedia, default=semua_penyedia)
 semua_model = sorted(df.loc[df["penyedia"].isin(pilih_penyedia), "model"].unique())
 pilih_model = st.sidebar.multiselect("Model", semua_model, default=semua_model)
+pilih_periode = st.sidebar.selectbox("Periode", list(PERIODE), index=0,
+                                     help="Hanya menampilkan data dari rentang waktu ini sampai sekarang (waktu komputer ini).")
+batas_waktu = datetime.now() - PERIODE[pilih_periode] if PERIODE[pilih_periode] else None
+_ok_waktu = df["_dt"].map(lambda w: w is not None and w >= batas_waktu) if batas_waktu else pd.Series(True, index=df.index)
 
-d = df[df["anggota"].isin(pilih_anggota) & df["jenis"].isin(pilih_jenis) & _ok_sumber & _ok_rag
+d = df[df["anggota"].isin(pilih_anggota) & df["jenis"].isin(pilih_jenis) & _ok_sumber & _ok_rag & _ok_waktu
        & df["penyedia"].isin(pilih_penyedia) & df["model"].isin(pilih_model)]
 if d.empty:
     st.warning("Tidak ada data untuk filter ini.")
     st.stop()
 eks = d[(d["jenis"] == "eksperimen") & d["nomor_kombinasi"].notna()].copy()
 
-tab_ringkas, tab_model, tab_kombinasi, tab_analisis, tab_data, tab_rag = st.tabs(
-    ["Ringkasan", "Per model", "Per kombinasi", "Analisis", "Data", "RAG"])
+tab_ringkas, tab_model, tab_kombinasi, tab_analisis, tab_data, tab_riwayat, tab_rag = st.tabs(
+    ["Ringkasan", "Per model", "Per kombinasi", "Analisis", "Data", "Riwayat", "RAG"])
 
 # ===== TAB RINGKASAN =====
 with tab_ringkas:
@@ -302,19 +325,16 @@ with tab_ringkas:
 
 # ===== TAB PER MODEL =====
 with tab_model:
-    st.caption("Perbandingan pemakaian token antar model GLM (dan penyedia lain kalau dipilih di filter), dari semua percobaan "
-               "di log sesuai filter sidebar. Nama model dicatat otomatis tiap jawaban disimpan.")
     ada_penyedia = sorted(d["penyedia"].unique())
     for p_nama, kolom_p in zip(ada_penyedia, st.columns(len(ada_penyedia))):
         dp = d[d["penyedia"] == p_nama]
         keluar_p = dp["output_tokens"].sum() + dp["thinking_tokens"].sum()
         with kolom_p.container(border=True):
             st.markdown(f"**{p_nama}**")
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Percobaan", len(dp))
-            m2.metric("Total token", f"{int(dp['total_tokens'].sum()):,}")
-            m3.metric("Porsi thinking", f"{dp['thinking_tokens'].sum() / keluar_p:.0%}" if keluar_p else "-",
-                      help="Porsi token berpikir dari seluruh token yang dihasilkan model.")
+            st.metric("Percobaan", len(dp), help="Berapa kali penyedia ini dipakai (jumlah baris di log sesuai filter).")      # disusun ke bawah supaya label tidak terpotong
+            st.metric("Total token", f"{int(dp['total_tokens'].sum()):,}", help="Jumlah semua token input, output, dan thinking.")
+            st.metric("Porsi thinking", f"{dp['thinking_tokens'].sum() / keluar_p:.0%}" if keluar_p else "-",
+                      help="Porsi token berpikir dari seluruh token yang dihasilkan model (output + thinking).")
             if p_nama == "Z.ai (GLM)" and keluar_p and dp["thinking_tokens"].sum() == 0:
                 st.caption("Thinking 0: API tidak melaporkan token berpikir terpisah, jadi semuanya tercatat sebagai output.")
 
@@ -439,11 +459,71 @@ with tab_data:
         st.write(baris.get("kualitas", "-"))
 
 
+# ===== TAB RIWAYAT =====
+with tab_riwayat:
+    st.caption("Riwayat pemakaian token dari waktu ke waktu per penyedia. Sumbernya data/pemakaian.csv, yang mencatat SEMUA request yang berhasil "
+               "(termasuk yang tidak disimpan ke log), jadi angkanya bisa lebih besar daripada tab lain. Tab ini mengikuti filter Penyedia dan Periode "
+               "di sidebar (filter Model tidak berlaku, supaya model cadangan yang belum masuk log tetap terhitung).")
+    if os.path.exists(USAGE_FILE):
+        riw = pd.read_csv(USAGE_FILE, dtype=str, keep_default_na=False)
+        sumber_riw = "data/pemakaian.csv"
+    else:
+        riw = df[["waktu", "model", "input_tokens", "output_tokens", "thinking_tokens", "total_tokens"]].astype(str)
+        sumber_riw = "data/log.csv (pemakaian.csv belum ada)"
+    for k in ("model", "waktu"):
+        if k not in riw.columns:
+            riw[k] = ""
+    for k in ("input_tokens", "output_tokens", "thinking_tokens", "total_tokens"):
+        riw[k] = pd.to_numeric(riw[k] if k in riw.columns else 0, errors="coerce").fillna(0)
+    riw["model"] = riw["model"].map(nama_pendek)
+    riw["penyedia"] = riw["model"].map(penyedia_dari_model)
+    riw["_dt"] = pd.to_datetime(riw["waktu"].map(baca_waktu), errors="coerce")
+    riw = riw[riw["_dt"].notna() & riw["penyedia"].isin(pilih_penyedia)]
+    if batas_waktu:
+        riw = riw[riw["_dt"] >= batas_waktu]
+    if riw.empty:
+        st.info("Belum ada riwayat pemakaian untuk filter ini.")
+    else:
+        st.caption(f"Sumber data: {sumber_riw}")
+        r1, r2, r3 = st.columns(3)
+        r1.metric("Jumlah request", f"{len(riw):,}")
+        r2.metric("Total token", f"{int(riw['total_tokens'].sum()):,}")
+        r3.metric("Hari ada pemakaian", riw["_dt"].dt.strftime("%Y-%m-%d").nunique())
+
+        satuan = st.radio("Kelompokkan per", ["Hari", "Minggu", "Bulan", "Tahun"], horizontal=True, key="satuan_riwayat")
+        bentuk_waktu = {"Hari": "%Y-%m-%d", "Minggu": "%G-M%V", "Bulan": "%Y-%m", "Tahun": "%Y"}[satuan]
+        riw["Periode"] = riw["_dt"].dt.strftime(bentuk_waktu)
+        if satuan == "Minggu":
+            riw["Periode"] = riw["Periode"].str.replace("-M", "-minggu ")
+        per = (riw.groupby(["Periode", "penyedia"]).agg(Request=("total_tokens", "size"), Input=("input_tokens", "sum"), Output=("output_tokens", "sum"),
+                                                        Thinking=("thinking_tokens", "sum"), Total=("total_tokens", "sum")).reset_index()
+               .rename(columns={"penyedia": "Penyedia"}))
+        grafik_r = px.bar(per, x="Periode", y="Total", color="Penyedia", barmode="stack",
+                          labels={"Total": "Total token"})
+        grafik_r.update_xaxes(type="category", categoryorder="category ascending")
+        st.plotly_chart(rapikan(grafik_r, f"Total token per {satuan.lower()}, per penyedia", 360))
+        for k in ("Request", "Input", "Output", "Thinking", "Total"):
+            per[k] = per[k].astype(int)
+        st.dataframe(per.sort_values(["Periode", "Penyedia"], ascending=[False, True]), hide_index=True)
+
+        st.markdown("#### Rincian per model")
+        rincian = (riw.groupby(["penyedia", "model"]).agg(Request=("total_tokens", "size"), Input=("input_tokens", "sum"), Output=("output_tokens", "sum"),
+                                                          Thinking=("thinking_tokens", "sum"), Total=("total_tokens", "sum"),
+                                                          Pertama=("_dt", "min"), Terakhir=("_dt", "max")).reset_index()
+                   .rename(columns={"penyedia": "Penyedia", "model": "Model"}))
+        for k in ("Request", "Input", "Output", "Thinking", "Total"):
+            rincian[k] = rincian[k].astype(int)
+        for k in ("Pertama", "Terakhir"):
+            rincian[k] = rincian[k].dt.strftime("%Y-%m-%d %H:%M")
+        st.dataframe(rincian, hide_index=True)
+        st.download_button("Download CSV riwayat", per.to_csv(index=False).encode("utf-8-sig"), "riwayat_pemakaian.csv", "text/csv", key="unduh_riwayat")
+
+
 # ===== TAB RAG =====
 with tab_rag:
     st.caption("Membandingkan token dengan dan tanpa konteks RAG. 'Dengan konteks' berarti potongan data wisata benar-benar ikut terkirim ke model, "
-               "bukan sekadar RAG menyala. Tab ini mengikuti filter Penyedia dan Model, tetapi tidak filter Jenis.")
-    semua = df[df["penyedia"].isin(pilih_penyedia) & df["model"].isin(pilih_model)]
+               "bukan sekadar RAG menyala. Tab ini mengikuti filter Penyedia, Model, dan Periode, tetapi tidak filter Jenis.")
+    semua = df[df["penyedia"].isin(pilih_penyedia) & df["model"].isin(pilih_model) & _ok_waktu]
 
     # ---- 0. Set uji RAG: tiap pertanyaan tanpa dan dengan RAG ----
     uji = semua[semua["jenis"].isin(JENIS_UJI)]

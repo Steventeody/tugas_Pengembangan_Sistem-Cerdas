@@ -4,7 +4,7 @@ Catatan: contoh basis pengetahuan, belum diverifikasi ke sumber resmi. Ganti ata
 
 ## Gambaran wisata Kediri
 Kata kunci: daya tarik, tempat wisata, destinasi, apa saja, Kediri
-Kediri punya beberapa jenis wisata. Wisata kota dan ikon daerah di Kediri adalah Monumen Simpang Lima Gumul. Wisata alam di Kediri antara lain Gunung Kelud dan air terjun seperti Air Terjun Dolo dan Air Terjun Irenggolo. Wisata sejarah di Kediri meliputi Candi Surowono, Candi Tegowangi, Petilasan Sri Aji Joyoboyo, serta Goa Selomangleng dan Gunung Klotok. Wisata edukasi di Kediri adalah Kampung Inggris Pare. Kediri juga terkenal dengan kuliner seperti tahu takwa dan getuk pisang.
+Kediri punya beberapa jenis wisata. Wisata kota dan ikon daerah di Kediri adalah Monumen Simpang Lima Gumul. Wisata alam di Kediri antara lain Gunung Kelud dan air terjun seperti Air Terjun Dolo dan Air Terjun Irenggolo. Wisata sejarah di Kediri meliputi Candi Surowono, Candi Tegowangi, Petilasan Sri Aji Joyoboyo, serta Goa Selomangleng dan Gunung Klotok. Wisata edukasi di Kediri adalah Kampung Inggris Pare. Objek wisata lain yang tercatat dikunjungi wisatawan di Kabupaten Kediri adalah Ubalan, Besuki, Corah, dan Sumberpodang. Kediri juga terkenal dengan kuliner seperti tahu takwa dan getuk pisang.
 
 ## Monumen Simpang Lima Gumul
 Kata kunci: wisata kota, ikon, foto, monumen
@@ -25,6 +25,10 @@ Goa Selomangleng berada di lereng Gunung Klotok di kota Kediri dan berkaitan den
 ## Air terjun di lereng Wilis dan sekitarnya
 Kata kunci: wisata alam, air terjun, curug, Kediri
 Kediri punya beberapa air terjun yang menjadi tujuan wisata alam, antara lain Air Terjun Dolo dan Air Terjun Irenggolo. Suasananya sejuk dan cocok untuk bersantai dan berfoto, tetapi jalur menuju lokasi bisa licin, terutama saat musim hujan. Pakailah alas kaki yang tidak licin, dan hindari berkunjung ketika hujan deras karena debit air dapat naik tiba-tiba.
+
+## Objek wisata populer di Kabupaten Kediri dan jumlah pengunjungnya
+Kata kunci: objek wisata, pengunjung, kunjungan, libur lebaran, ramai, populer, terbanyak, Kediri, Gunung Kelud, Ubalan, Besuki, Corah, Surowono, Sumberpodang
+Menurut data kunjungan wisata Kabupaten Kediri pada libur Lebaran awal Juni 2019, enam objek wisata dikunjungi sekitar 20.000 orang secara total. Gunung Kelud paling ramai dengan 13.326 pengunjung, disusul Besuki (2.899), Ubalan (2.742), Sumberpodang (1.043), Corah (655), dan Candi Surowono (335). Angka ini adalah data satu periode libur, bukan rata-rata sepanjang tahun, sehingga jumlah pengunjung hari biasa bisa berbeda. Sumber data: JCS-TECH Vol. 6 No. 1 (Mei 2026).
 
 ## Kampung Inggris Pare
 Kata kunci: belajar, edukasi, bahasa Inggris, kursus, Pare
